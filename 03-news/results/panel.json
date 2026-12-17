@@ -1,0 +1,43 @@
+{
+  "revision": "1386a3b049990f44fc7df435d92f96b76af86a18",
+  "sha256": "b4f5f46378bf56ca63f6341e634a395bd98f7d29c4e28d0d4fb3652f4edef16d",
+  "flow": {
+    "raw": 12160,
+    "not_one_code": 6188,
+    "not_one_tuple": 311,
+    "missing_date": 2,
+    "train": 2156,
+    "train_near": 359,
+    "dev_near": 182,
+    "dev": 1819,
+    "test": 1087,
+    "test_near": 56
+  },
+  "chosen": {
+    "event": "dual",
+    "tone": "semantic"
+  },
+  "date_range": {
+    "train": [
+      "2019-03-26",
+      "2021-12-31"
+    ],
+    "dev": [
+      "2022-01-03",
+      "2022-12-30"
+    ],
+    "test": [
+      "2023-01-03",
+      "2023-07-03"
+    ]
+  },
+  "test_months": {
+    "2023-01": 93,
+    "2023-02": 769,
+    "2023-03": 138,
+    "2023-06": 83,
+    "2023-07": 4
+  },
+  "test_codes": 948,
+  "unseen_codes": 497
+}

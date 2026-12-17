@@ -1,0 +1,68 @@
+[
+  {
+    "path": "000012.SZ.parquet",
+    "symbol": "000012.SZ",
+    "rows": 494832,
+    "bytes": 25455922,
+    "sha256": "97602d7dbf87e4baf23a22280f1395b4b856c41be2bef14269d487ad51a9d4af",
+    "first_day": "2022-01-04",
+    "last_day": "2023-12-29",
+    "trading_days": 484,
+    "offset": 1024
+  },
+  {
+    "path": "000025.SZ.parquet",
+    "symbol": "000025.SZ",
+    "rows": 494820,
+    "bytes": 24314915,
+    "sha256": "4ed88ea4f1e5f4223fe86ea6dd7be084b22e76a62315f09bf397d13ecb006654",
+    "first_day": "2022-01-04",
+    "last_day": "2023-12-29",
+    "trading_days": 484,
+    "offset": 25457664
+  },
+  {
+    "path": "000031.SZ.parquet",
+    "symbol": "000031.SZ",
+    "rows": 494840,
+    "bytes": 20401763,
+    "sha256": "3a2a91d1afe97be65ead7d25072cc740f6800b534e36407848e1d51c06e5fbd8",
+    "first_day": "2022-01-04",
+    "last_day": "2023-12-29",
+    "trading_days": 484,
+    "offset": 49773568
+  },
+  {
+    "path": "000039.SZ.parquet",
+    "symbol": "000039.SZ",
+    "rows": 494821,
+    "bytes": 23141835,
+    "sha256": "1656fb96b7d23ec43f8b483f2cfbdf85ef38bb26920702003a6b065a50cef4e0",
+    "first_day": "2022-01-04",
+    "last_day": "2023-12-29",
+    "trading_days": 484,
+    "offset": 70176256
+  },
+  {
+    "path": "000042.SZ.parquet",
+    "symbol": "000042.SZ",
+    "rows": 494839,
+    "bytes": 19273322,
+    "sha256": "11b2aa48a9f2040bfec031259e479bc4468b5857dd220a99a7c06c69c26381d4",
+    "first_day": "2022-01-04",
+    "last_day": "2023-12-29",
+    "trading_days": 484,
+    "offset": 93318656
+  },
+  {
+    "path": "000056.SZ.parquet",
+    "symbol": "000056.SZ",
+    "rows": 494832,
+    "bytes": 23553743,
+    "sha256": "3f44fb80704eaa68adc6eebfbdbbe10ed0dc693b612326096539ff0a5cad7c59",
+    "first_day": "2022-01-04",
+    "last_day": "2023-12-29",
+    "trading_days": 484,
+    "offset": 112592896
+  }
+]
