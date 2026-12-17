@@ -159,6 +159,15 @@ def features(previous, current, side, minute):
     return struct.unpack("<15f", struct.pack("<15f", *stable))
 
 
+def combine(fast, slow, mid, rule):
+    validate(rule in ("average", "joint", "tick"), "dual clock rule")
+    validate(
+        math.isfinite(fast) and math.isfinite(slow) and mid > 0, "invalid forecast"
+    )
+    prediction = (fast + slow) / 2 if rule == "average" else min(fast, slow)
+    return prediction, 1.0 + (10 / mid if rule == "tick" else 0.0)
+
+
 def decide(model, request, now):
     symbol = request["symbol"]
     validate(re.fullmatch(r"(00|30)[0-9]{4}\.SZ", symbol), "out-of-scope security")
@@ -199,7 +208,16 @@ def decide(model, request, now):
     current = book(request["current"], symbol, dt)
     x = features(last, current, side, minute)
     saving = score(model, x)
-    delay = 60 if saving > 1.0 else 15
+    extra = {}
+    hurdle = 1.0
+    if "secondary" in model:
+        alt = score(model["secondary"], x)
+        rule = model["rule"]
+        extra = {"rule": rule, "fast_bp": saving, "slow_bp": alt}
+        mid = (current[0][0][0] + current[1][0][0]) / 200
+        saving, hurdle = combine(saving, alt, mid, rule)
+        extra["hurdle_bp"] = hurdle
+    delay = 60 if saving > hurdle else 15
     return {
         "parent_id": request["parent_id"],
         "symbol": symbol,
@@ -208,6 +226,7 @@ def decide(model, request, now):
         "bid_fen": current[0][0][0],
         "ask_fen": current[1][0][0],
         "model": model["version"],
+        **extra,
         "predicted_saving_bp": saving,
         "delay_seconds": delay,
         "earliest": (dt + timedelta(seconds=delay)).isoformat(),
@@ -243,12 +262,41 @@ def main():
     p.add_argument("--model", type=Path, default=Path("data/sz500.json"))
     p.add_argument("--sha256", required=True)
     p.add_argument(
+        "--rule", choices=("original", "average", "joint", "tick"), default="original"
+    )
+    p.add_argument("--slow-model", type=Path)
+    p.add_argument("--slow-sha256")
+    p.add_argument(
         "--replay-at", help="explicit simulation clock, never journals a decision"
     )
     p.add_argument("--journal", type=Path, default=Path("data/decisions.sqlite"))
     a = p.parse_args()
     try:
         model = load_model(a.model, a.sha256)
+        digest = a.sha256
+        validate(
+            model.get("clock", "fast") == "fast" and "secondary" not in model,
+            "primary clock required",
+        )
+        if a.rule != "original":
+            validate(
+                model.get("clock") == "fast" and a.slow_model and a.slow_sha256,
+                "two signed-off clock files required",
+            )
+            slow = load_model(a.slow_model, a.slow_sha256)
+            validate(
+                slow.get("clock") == "slow" and "secondary" not in slow,
+                "secondary clock required",
+            )
+            model = {**model, "secondary": slow, "rule": a.rule}
+            digest = hashlib.sha256(
+                (a.sha256 + a.slow_sha256 + a.rule).encode()
+            ).hexdigest()
+        else:
+            validate(
+                a.slow_model is None and a.slow_sha256 is None,
+                "unexpected secondary clock",
+            )
         req = json.loads(a.request.read_bytes())
         if a.replay_at:
             decision = decide(model, req, stamp(a.replay_at))
@@ -256,7 +304,7 @@ def main():
         else:
             db = sqlite3.connect(a.journal)
             try:
-                decision = register(db, model, a.sha256, req, datetime.now(TZ))
+                decision = register(db, model, digest, req, datetime.now(TZ))
             finally:
                 db.close()
             decision["mode"] = "timing_only"

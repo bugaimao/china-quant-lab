@@ -1,6 +1,17 @@
 # China Quant Lab · 中国市场量化策略
 
-[五页研究报告](portfolio.pdf) · [深市执行策略](01-orderbook/STRATEGY.md) · [上期所调仓策略](02-cta/STRATEGY.md) · [离线交互图表](docs/index.html) · [复核程序](audit.py)
+[第三版专题研报 · 11 页](research.pdf) · [第二版研究摘要](portfolio.pdf) · [深市执行策略](01-orderbook/STRATEGY.md) · [上期所调仓策略](02-cta/STRATEGY.md) · [离线交互图表](docs/index.html) · [复核程序](audit.py)
+
+## 第三版研究结论
+
+| 应用 | 新证据 | 程序 |
+|---|---|---|
+| [01　深市执行](01-orderbook/V3.md) | 每次成功等待多付 1 bp 后，原规则正常节省 0.0810 bp，额外延迟 15 秒时为 −0.0134 bp。两时钟等权下，预测均值规则每单节省 0.0403 bp。 | [两套成本模型](01-orderbook/dual_clock.py) · [等待决策](01-orderbook/execution_policy.py) |
+| [02　商品期货](02-cta/V3.md) | 原组合有 83.30% 的日收益差之和来自 2020、2025 年。组内倾斜把跟踪误差从 2.76% 降至 1.87%，年化收益从 12.62% 降至 12.13%。 | [组内权重](02-cta/soft_model.py) · [计划与回报](02-cta/STRATEGY.md) |
+| [03　新闻复核](03-news/V3.md) | 7 个有稿季度，同等工时下日内低分差抓到 87 个误判，允许延后两天共抓到 94 个，当日少发现 6 个。 | [前推和复核队列](03-news/rolling.py) |
+| [04　午间预警](04-volatility/V3.md) | 1,594 个交易日中，年内结转少用 69 个名额，多命中 67 次。团队需能在高压日处理最多 8 只股票。 | [名额分配](04-volatility/budget.py) · [概率校准](04-volatility/recalibrate.py) |
+
+本轮使用已经看过的历史数据，保留未改善的规格和成本压力。下载仓库后可运行 `python audit.py` 核对关键数字。执行与期货新规则均须显式选择，旧版默认行为不变。下文和交互图表记录第二版，样本、阈值及费用口径见各自报告。
 
 ## 01　把盘口信息用于已经决定买卖的订单
 

@@ -158,9 +158,55 @@ def applications():
         )
 
 
+def research():
+    from build_site import read
+
+    clocks = read(ROOT / "01-orderbook/results_v3/metrics.csv")
+    assert len(clocks) == 5
+    for r in clocks:
+        close(r["mix"], (r["fast"] + r["slow"]) / 2)
+        close(r["shock"], r["mix"] - r["tick_cost"])
+        close(r["wait"], r["waits"] / r["orders"])
+    soft = read(ROOT / "02-cta/results_v3/soft_replay.csv")
+    assert sum(r["decision"] for r in soft) == 530
+    assert all(
+        r["weight_lot_order_mismatches"] == 0 and r["max_return_diff"] < 1e-12
+        for r in soft
+    )
+    qs = read(ROOT / "03-news/results/quarters.csv")
+    queue = read(ROOT / "03-news/results/rolling.csv")
+    for method in ("margin", "carry", "views", "random"):
+        for mode in ("reference", "text"):
+            for cap in (1, 2, 5):
+                rows = [
+                    r
+                    for r in queue
+                    if r["dedup"] == mode and r["cap"] == cap and r["method"] == method
+                ]
+                allrow = next(r for r in rows if r["sample"] == "all")
+                for k in ("n", "days", "errors"):
+                    close(allrow[k], sum(r[k] for r in qs if r["dedup"] == mode))
+                for k in ("reviewed", "caught", "errors"):
+                    close(
+                        allrow[k],
+                        sum(
+                            r[k]
+                            for r in rows
+                            if str(r["sample"]).split(".")[0] in ("2022", "2023")
+                        ),
+                    )
+                close(allrow["minutes"], allrow["reviewed"] * 3)
+                close(allrow["coverage"], allrow["caught"] / allrow["errors"])
+    budget = read(ROOT / "04-volatility/results_v3/budget.csv")
+    for r in budget:
+        assert r["hits"] == r["fixed_hits"] - r["lost"] + r["added"]
+        assert r["used"] == r["fixed_slots"] - r["saved"] + r["redeemed"]
+        close(r["precision"], r["hits"] / r["used"])
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Assertions must be enabled")
-    for check in (orderbook, cta, news, volatility, applications):
+    for check in (orderbook, cta, news, volatility, applications, research):
         check()
         print("OK", check.__name__)

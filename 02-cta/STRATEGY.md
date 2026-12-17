@@ -20,6 +20,18 @@ python -m unittest -v test_orders
 
 运行第一条核对命令时，`target_met` 为 false，`actual_from_reports` 中保留 `bu1604` 的 12 手。最后一条核对命令模拟另一条独立的全部成交路径，`target_met` 为 true。两组日志用于对照，不能拼接成同一笔交易的历史。
 
+### 可选的组内倾斜
+
+默认采用 `--strategy screen`。使用 `--strategy soft` 时，在恒多的四个组预算内按曲线排名调整理论权重，保留有效品种的多头覆盖。下文第三节的硬剔除按默认模式说明，两种模式共享执行限制。软倾斜将缺失得分放在本组最低名次，有效得分不足九个时仍暂停新的重配。具体公式见[第三版归因报告](V3.md)。
+
+以下例子使用不同的虚拟账本。不要更换真实账本代号或输出目录来绕过防重。两种模式共享同一账本、同一决策日的文件名和锁。软倾斜文件额外包含 `strategy=soft`，在重配时写入理论权重 `signal_weights`。相同账本在两种模式间切换会产生不同内容哈希，当日已有计划时直接拒绝覆盖。
+
+~~~bash
+python example_orders.py --strategy soft
+python screen_orders.py plan --strategy soft --panel .cache/fiction_soft/bars.csv --calendar .cache/fiction_soft/calendar.csv --book .cache/fiction_soft/book.json --master .cache/fiction_soft/master.csv --as-of 2016-01-04 --execution 2016-01-05
+python screen_orders.py reconcile --plan .cache/intents/shfe-screen-1-fiction_soft-2016-01-04.json --execution 2016-01-05 --journal .cache/fiction_soft/rejected_events.json
+~~~
+
 ## 2　输入契约与交易时钟
 
 | 输入 | 字段与含义 |

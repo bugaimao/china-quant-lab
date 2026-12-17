@@ -62,10 +62,14 @@ def synthetic():
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--out", type=Path, default=Path(".cache/fiction"))
-    folder = p.parse_args().out
+    p.add_argument("--out", type=Path)
+    p.add_argument("--strategy", choices=["screen", "soft"], default="screen")
+    args = p.parse_args()
+    alias = "fiction_soft" if args.strategy == "soft" else "fiction"
+    folder = args.out or Path(".cache") / alias
     folder.mkdir(parents=True, exist_ok=True)
     bars, days, book, master = synthetic()
+    book["book"] = alias
     bars.to_csv(folder / "bars.csv", index=False)
     pd.DataFrame({"date": days}).to_csv(folder / "calendar.csv", index=False)
     master.to_csv(folder / "master.csv", index=False)
@@ -77,6 +81,7 @@ def main():
         pd.read_csv(folder / "master.csv"),
         ANCHOR,
         days[-1],
+        strategy=args.strategy,
     )
     prices = dict(plan["reference_settle"])
     for tag in ("filled", "rejected"):

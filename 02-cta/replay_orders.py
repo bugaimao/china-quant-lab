@@ -14,7 +14,7 @@ from screen_orders import ANCHOR, make_plan, plan_day, preview_open
 from shfe_data import check
 
 
-def check_snapshot(panel, m, t, book, calendar, expected):
+def check_snapshot(panel, m, t, book, calendar, expected, soft_weights=None):
     d, execution = calendar[t], calendar[t + 1]
     master = pd.DataFrame(
         [
@@ -31,7 +31,19 @@ def check_snapshot(panel, m, t, book, calendar, expected):
         ]
     )
     raw = panel.loc[m.days[t - 120] : m.days[t]].reset_index()
-    plan = make_plan(raw, calendar, book, master, d, execution)
+    plan = make_plan(
+        raw,
+        calendar,
+        book,
+        master,
+        d,
+        execution,
+        strategy="screen" if soft_weights is None else "soft",
+    )
+    if soft_weights is not None and expected["status"] == "REBALANCE":
+        np.testing.assert_allclose(
+            [plan["signal_weights"][r] for r in ALL], soft_weights, rtol=0, atol=1e-11
+        )
     for key in ("orders", "target", "raw_target", "status", "screened_out"):
         if plan.get(key) != expected.get(key):
             raise ValueError(f"Point-in-time snapshot differs at {d}: {key}")
@@ -59,6 +71,7 @@ def replay(
     filter_low=True,
     delayed_entry=False,
     fee_bp=2,
+    attribution_weights=None,
 ):
     if not 0 <= fee_bp <= 100 or (not guarded and (delayed_entry or fee_bp != 2)):
         raise ValueError("Stress scenarios require guarded ledgers and valid fees")
@@ -71,6 +84,8 @@ def replay(
             scores[t], history, np.ones(len(ALL), dtype=bool), filter_low=filter_low
         )
 
+    if attribution_weights is not None and not guarded:
+        raise ValueError("Attribution is limited to simulated guarded ledgers")
     benchmark = simulate(
         m,
         lag=lag,
@@ -80,6 +95,8 @@ def replay(
     )
     benchmark_equity = CAPITAL * (1 + benchmark.net).cumprod()
     positions, pending = {}, {}
+    old_marks = np.zeros(len(ALL))
+    root_index = {root: i for i, root in enumerate(ALL)}
     equity, prior_mark = CAPITAL, 0.0
     rows = []
     for t in range(first, len(m.days)):
@@ -109,8 +126,10 @@ def replay(
             original = {c[:2]: c for c in positions}
             rolls = sum(c[:2] in original and c != original[c[:2]] for c in after)
         paid = turnover = mark = 0.0
+        marks, cash = np.zeros(len(ALL)), np.zeros(len(ALL))
         for c in sorted(set(positions) | set(after)):
             q, mult = today[c], ALL[c[:2]]
+            j = root_index[c[:2]]
             change = after.get(c, 0) - positions.get(c, 0)
             if q.left < 1:
                 raise ValueError(
@@ -118,8 +137,10 @@ def replay(
                 )
             if change:
                 trade = change * mult * prices[c]
+                cash[j] += trade + abs(trade) * fee_bp / 10000
                 paid += trade
                 turnover += abs(trade)
+            marks[j] += after.get(c, 0) * mult * q.settle
             mark += after.get(c, 0) * mult * q.settle
         previous_equity = equity
         equity += mark - prior_mark - paid - turnover * (fee_bp / 10000)
@@ -156,9 +177,22 @@ def replay(
                 rules,
                 research=not guarded,
                 filter_low=filter_low,
+                weights_override=(
+                    attribution_weights(t)
+                    if decision and attribution_weights is not None
+                    else None
+                ),
             )
             if decision and guarded and snapshot_data is not None:
-                check_snapshot(snapshot_data, m, t, book, calendar, plan)
+                check_snapshot(
+                    snapshot_data,
+                    m,
+                    t,
+                    book,
+                    calendar,
+                    plan,
+                    attribution_weights(t) if attribution_weights is not None else None,
+                )
             if plan["orders"]:
                 pending[t + lag] = plan
             planned = len(plan["orders"])
@@ -177,6 +211,14 @@ def replay(
                 "ret": equity / previous_equity - 1,
             }
         )
+        if attribution_weights is not None:
+            contribution = (marks - old_marks - cash) / previous_equity
+            if abs(contribution.sum() - rows[-1]["ret"]) > 1e-10:
+                raise ArithmeticError("Per-product P&L mismatch")
+            rows[-1]["turnover"] = turnover / previous_equity
+            rows[-1]["exposure"] = mark / equity
+            rows[-1].update(dict(zip(ALL, contribution)))
+            old_marks = marks
     return pd.DataFrame(rows).set_index("date")
 
 

@@ -1,5 +1,7 @@
 # 沪深财经新闻分类与复核
 
+[V3 季度前推与复核排班](V3.md) · [日终队列代码](rolling.py) · [工作量与覆盖率](results/rolling.csv)
+
 [新增每日人力约束与随机复核对照](V2.md) · [分流脚本](triage.py) · [逐档预算结果](results/triage.csv)
 
 给定一篇带沪深证券代码的中文新闻，输出**事件大类、情绪方向和复核标记**。适合为投研信息流分栏，或在后续事件研究前整理新闻。分类器可以在 CPU 上训练和运行。
@@ -44,7 +46,7 @@ python run.py --title "示例企业（SH600000）发布业绩预告" --body "公
 - [corpus.py](corpus.py) 获取数据，提取代码，按日期去除近重复模板。
 - [model.py](model.py) 实现字符 TF-IDF、语义特征和线性 SVM。
 - [run.py](run.py) 对比五种配置，分任务选型，计算配对区间和复核覆盖率。
-- [test_news.py](test_news.py) 覆盖代码边界、跨期近重、训练词表与复核阈值等十项测试。
+- [基础测试](test_news.py)、[按日分流测试](test_triage.py)和[前推排队测试](test_rolling.py)覆盖代码边界、跨期近重、训练词表与复核名额。
 - [results](results) 保存聚合指标、数据版本与图表。原始新闻及训练产物不随仓库发布。
 
 ## 数据与用途

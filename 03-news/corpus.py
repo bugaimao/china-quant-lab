@@ -110,7 +110,7 @@ class Story:
     seen: bool = False
 
 
-def prepare(docs):
+def prepare(docs, *, mask_reference_company=True):
     counts = Counter(raw=len(docs))
     stories = []
     for d in docs:
@@ -135,7 +135,10 @@ def prepare(docs):
         split = period(day)
         name = clean(str(label["company_name"]))
         # Reference company is used solely in the duplicate check, never as a feature.
-        keys = signature(mask((title + "。" + body).replace(name, "主体")))
+        text = title + "。" + body
+        keys = signature(
+            mask(text.replace(name, "主体") if mask_reference_company else text)
+        )
         if history.match(keys):
             counts[split + "_near"] += 1
             continue

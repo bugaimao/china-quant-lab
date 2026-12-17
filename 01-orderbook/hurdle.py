@@ -24,12 +24,18 @@ def augment(z):
     return z.astype(dict.fromkeys(COLUMNS, "float32"))
 
 
-def fit(paths):
+def fit(paths, suffix=""):
+    if suffix not in ("", "30"):
+        raise ValueError("Unsupported clock")
     rows = []
     for p in paths:
-        z = pd.read_parquet(p, columns=FULL + ["mid", "day", "early", "late"])
+        z = pd.read_parquet(
+            p, columns=FULL + ["mid", "day", "early" + suffix, "late" + suffix]
+        )
         z = augment(z[z.day < 20230701])
-        z["y"] = (z.early.fillna(100) - z.late.fillna(100)).clip(-50, 50)
+        z["y"] = (
+            z["early" + suffix].fillna(100) - z["late" + suffix].fillna(100)
+        ).clip(-50, 50)
         rows.append(z[COLUMNS + ["y"]].astype("float32"))
     train = pd.concat(rows, ignore_index=True)
     print("Train", len(train), flush=True)

@@ -16,6 +16,7 @@ from data_v2 import ALL
 from engine import contract_month, prepare
 from learn import screened_target
 from run_v2 import signal
+from soft_model import soft_target
 
 ANCHOR = "2016-01-04"
 VERSION = "shfe-screen-1"
@@ -209,14 +210,18 @@ def instrument_rules(table, quotes, as_of, execution):
     return rules
 
 
-def desired(m, t, scores, book, filter_low=True):
+def desired(m, t, scores, book, filter_low=True, weights_override=None):
     """Research-equivalent target before independent operational controls."""
     row = scores[t]
-    weights = screened_target(
-        row,
-        m.returns[t - 59 : t + 1],
-        np.ones(len(ALL), dtype=bool),
-        filter_low=filter_low,
+    weights = (
+        weights_override
+        if weights_override is not None
+        else screened_target(
+            row,
+            m.returns[t - 59 : t + 1],
+            np.ones(len(ALL), dtype=bool),
+            filter_low=filter_low,
+        )
     )
     require(np.isfinite(weights).all() and (weights >= 0).all(), "Invalid risk weights")
     target = {}
@@ -310,7 +315,17 @@ def intents(prior, target, slot, global_close):
 
 
 def plan_day(
-    m, t, scores, book, execution, phase, rules, *, research=False, filter_low=True
+    m,
+    t,
+    scores,
+    book,
+    execution,
+    phase,
+    rules,
+    *,
+    research=False,
+    filter_low=True,
+    weights_override=None,
 ):
     day = m.days[t].date().isoformat()
     validate_book(book, day, m.quotes[t], pd.Timestamp(execution))
@@ -326,7 +341,10 @@ def plan_day(
         notes.append("Insufficient curves for nine longs: manual review required")
     else:
         status = "REBALANCE"
-        target = desired(m, t, scores, book, filter_low=filter_low)
+        raw_target = desired(
+            m, t, scores, book, filter_low=filter_low, weights_override=weights_override
+        )
+        target = raw_target
         if not research:
             target, notes, limits = guarded(m, t, target, rules, book)
     if not research and book["mode"] == "run":
@@ -360,7 +378,10 @@ def plan_day(
         row = scores[t]
         ranking = np.argsort(np.where(np.isfinite(row), row, -np.inf), kind="stable")
         plan["screened_out"] = [list(ALL)[j] for j in ranking[:3]] if filter_low else []
-        plan["raw_target"] = desired(m, t, scores, book, filter_low=filter_low)
+        plan["raw_target"] = raw_target
+        if weights_override is not None:
+            plan["profile"] = "attribution"
+            plan.pop("screened_out")
     plan["reference_settle"] = {
         o["code"]: float(m.quotes[t][o["code"]].settle) for o in orders
     }
@@ -368,12 +389,36 @@ def plan_day(
     return plan
 
 
-def make_plan(raw, calendar, book, master, as_of, execution):
+def make_plan(raw, calendar, book, master, as_of, execution, *, strategy="screen"):
+    require(strategy in ("screen", "soft"), "Unknown strategy")
     dates, phase = validate_calendar(calendar, as_of, execution)
     bars = panel_window(raw, dates)
     m = prepare(bars, ALL)
     rules = instrument_rules(master, m.quotes[-1], as_of, execution)
-    plan = plan_day(m, len(m.days) - 1, signal(m.slope), book, execution, phase, rules)
+    scores = signal(m.slope)
+    soft = strategy == "soft"
+    weights = soft_target(scores[-1], m.returns[-60:]) if soft else None
+    plan = plan_day(
+        m,
+        len(m.days) - 1,
+        scores,
+        book,
+        execution,
+        phase,
+        rules,
+        filter_low=not soft,
+        weights_override=weights,
+    )
+    if soft:
+        # Retain the same slot for both strategies so a switch cannot double-submit.
+        plan["strategy"] = "soft"
+        plan["profile"] = PROFILE
+        if plan["status"] == "REBALANCE":
+            plan["signal_weights"] = {r: float(w) for r, w in zip(ALL, weights)}
+        if not np.isfinite(scores[-1]).all():
+            plan["warnings"].append(
+                "Missing curve scores ranked lowest inside each group"
+            )
     plan.pop("plan_hash")
     plan["input_hash"] = digest(
         [
@@ -527,6 +572,7 @@ def main():
     plan = sub.add_parser("plan")
     for name in ["panel", "calendar", "book", "master"]:
         plan.add_argument("--" + name, required=True, type=Path)
+    plan.add_argument("--strategy", choices=["screen", "soft"], default="screen")
     plan.add_argument("--as-of", required=True)
     plan.add_argument("--execution", required=True)
     plan.add_argument("--out", type=Path, default=Path(".cache/intents"))
@@ -547,6 +593,7 @@ def main():
             pd.read_csv(opts.master),
             opts.as_of,
             opts.execution,
+            strategy=opts.strategy,
         )
         path = freeze(doc, opts.out)
         print(

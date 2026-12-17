@@ -28,6 +28,7 @@ jobs:
         run: |
           python verify_v2.py
           python audit_execution.py
+          python verify_clock.py
           cd overlay
           python -m unittest discover -v
           python audit.py
@@ -35,6 +36,9 @@ jobs:
         run: |
           python verify_v2.py
           python guarded_pair.py --verify
+          python analyze_v3.py --verify
+      - if: matrix.project == '04-volatility'
+        run: python verify_v3.py
   published-results:
     runs-on: ubuntu-latest
     steps:
