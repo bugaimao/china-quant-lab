@@ -126,6 +126,27 @@ def applications():
             "all": 199,
         }
         assert len({r["run"] for r in block}) == 399
+    stress = read(ROOT / "02-cta/results_v2/entry_stress.csv")
+    assert len(stress) == 18 and {
+        (r["clock"], r["window"], r["fee_bp"]) for r in stress
+    } == {
+        (clock, period, fee)
+        for clock in ("open", "close")
+        for period in ("forward", "extension", "combined")
+        for fee in (2, 5, 10)
+    }
+    for row in stress:
+        for key in ("screen_shifted", "long_shifted"):
+            assert (row[key] > 0) == (row["clock"] == "close")
+        if row["clock"] == "open" and row["fee_bp"] == 2:
+            ref = next(
+                r
+                for r in read(ROOT / "02-cta/results_v2/guarded_paired.csv")
+                if r["window"] == row["window"] and r["block"] == 20
+            )
+            for key in ref:
+                if key != "window":
+                    close(row[key], ref[key])
     for name in ("parity", "online_check"):
         checks = read(ROOT / f"01-orderbook/execution_results/{name}.csv")
         assert checks and all(

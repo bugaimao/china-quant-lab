@@ -37,7 +37,31 @@ def check_snapshot(panel, m, t, book, calendar, expected):
             raise ValueError(f"Point-in-time snapshot differs at {d}: {key}")
 
 
-def replay(m, scores, lag, guarded, snapshot_data=None, *, filter_low=True):
+def execution_prices(plan, today, delayed_entry):
+    """Only dependent risk increases use the closing print in the stress case."""
+    return {
+        o["code"]: float(
+            today[o["code"]].close
+            if delayed_entry and o["depends_on"]
+            else today[o["code"]].open
+        )
+        for o in plan["orders"]
+    }
+
+
+def replay(
+    m,
+    scores,
+    lag,
+    guarded,
+    snapshot_data=None,
+    *,
+    filter_low=True,
+    delayed_entry=False,
+    fee_bp=2,
+):
+    if not 0 <= fee_bp <= 100 or (not guarded and (delayed_entry or fee_bp != 2)):
+        raise ValueError("Stress scenarios require guarded ledgers and valid fees")
     calendar = m.days.strftime("%Y-%m-%d").tolist()
     first = m.days.get_loc(pd.Timestamp(ANCHOR))
     reference_positions = {}
@@ -62,12 +86,21 @@ def replay(m, scores, lag, guarded, snapshot_data=None, *, filter_low=True):
         date, today = m.days[t], m.quotes[t]
         rejected = blocked = rolls = filled = planned = 0
         after = positions
+        prices = {}
+        shifted = 0
         if t in pending:
             plan = pending[t]
             codes = [o["code"] for o in plan["orders"]]
             previous = {c: float(m.quotes[t - 1][c].settle) for c in codes}
-            opens = {c: float(today[c].open) for c in codes}
-            _, review = preview_open(plan, date.date().isoformat(), previous, opens)
+            prices = execution_prices(plan, today, delayed_entry)
+            _, review = preview_open(plan, date.date().isoformat(), previous, prices)
+            shifted = sum(
+                1
+                for o in plan["orders"]
+                if delayed_entry
+                and o["depends_on"]
+                and review["states"][o["id"]] == "FILLED"
+            )
             after = review["actual_from_reports"]
             for state in review["states"].values():
                 rejected += int(state == "REJECTED")
@@ -84,12 +117,12 @@ def replay(m, scores, lag, guarded, snapshot_data=None, *, filter_low=True):
                     f"Delivery month entered {c} {date} {q.left} {guarded} {lag}"
                 )
             if change:
-                trade = change * mult * q.open
+                trade = change * mult * prices[c]
                 paid += trade
                 turnover += abs(trade)
             mark += after.get(c, 0) * mult * q.settle
         previous_equity = equity
-        equity += mark - prior_mark - paid - turnover * 0.0002
+        equity += mark - prior_mark - paid - turnover * (fee_bp / 10000)
         prior_mark, positions = mark, after
         delta = abs(equity - benchmark_equity.at[date])
         mismatch = int(positions != reference_positions[date])
@@ -138,6 +171,7 @@ def replay(m, scores, lag, guarded, snapshot_data=None, *, filter_low=True):
                 "rolls": rolls,
                 "rejected": rejected,
                 "blocked": blocked,
+                "shifted": shifted,
                 "mismatch": mismatch,
                 "difference": delta,
                 "ret": equity / previous_equity - 1,
