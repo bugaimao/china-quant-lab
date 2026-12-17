@@ -17,3 +17,10 @@ data/
 .DS_Store
 .vscode/
 .idea/
+*.sqlite*
+sz500.json
+*.db
+local/
+*.log
+positions.json
+account.json

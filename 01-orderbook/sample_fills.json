@@ -1,0 +1,26 @@
+{
+  "parent_id": "example-001",
+  "symbol": "000001.SZ",
+  "side": "SELL",
+  "shares": 500,
+  "arrival": "2023-09-05T10:00:00+08:00",
+  "asof": "2023-09-05T10:03:00+08:00",
+  "bid_fen": 1000,
+  "ask_fen": 1001,
+  "fees_fen": 755,
+  "early_total_fen": 499245,
+  "fills": [
+    {
+      "fill_id": "a",
+      "qty": 300,
+      "price_fen": 1000,
+      "at": "2023-09-05T10:00:15+08:00"
+    },
+    {
+      "fill_id": "b",
+      "qty": 200,
+      "price_fen": 999,
+      "at": "2023-09-05T10:00:17+08:00"
+    }
+  ]
+}

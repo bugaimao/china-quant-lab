@@ -88,9 +88,58 @@ def volatility():
         close(math.sqrt(total / (float(r["n"]) - float(r["excluded_pct"]))), r["rmspe"])
 
 
+def applications():
+    from build_site import generate, read
+    from collections import Counter
+
+    assert (ROOT / "docs/data.js").read_text(encoding="utf-8") == generate()
+    for r in table("03-news", "triage"):
+        n, errors, reviewed, caught = (
+            int(r[k]) for k in ("n", "errors", "reviewed", "caught")
+        )
+        assert 0 <= caught <= reviewed <= n
+        assert caught <= errors <= n
+        if reviewed:
+            close(caught / reviewed, r["precision"])
+        if errors:
+            close(caught / errors, r["coverage"])
+        if n > reviewed:
+            close(1 - (errors - caught) / (n - reviewed), r["auto_accuracy"])
+    alerts = table("04-volatility", "alerts")
+    for r in alerts:
+        assert int(r["dates"]) * 4 == int(r["alerts"])
+        close(int(r["hits"]) / int(r["alerts"]), r["precision"])
+        close(int(r["hits"]) / int(r["events"]), r["recall"])
+        if r["window"] == "all":
+            rows = [
+                x for x in alerts if x["model"] == r["model"] and x["window"] != "all"
+            ]
+            for key in ("hits", "alerts", "events", "observations"):
+                assert sum(int(x[key]) for x in rows) == int(r[key])
+    placebo = read(ROOT / "02-cta/results_v2/placebo.csv")
+    assert len(placebo) == 3 * 399
+    for period in ("forward", "extension", "combined"):
+        block = [r for r in placebo if r["window"] == period]
+        assert Counter(r["family"] for r in block) == {
+            "actual": 1,
+            "sector": 199,
+            "all": 199,
+        }
+        assert len({r["run"] for r in block}) == 399
+    for name in ("parity", "online_check"):
+        checks = read(ROOT / f"01-orderbook/execution_results/{name}.csv")
+        assert checks and all(
+            r["stocks"] == 232 and r["decision_errors"] == 0 for r in checks
+        )
+        assert sum(r.get("orders", r.get("rows")) for r in checks) >= 11000
+        assert all(
+            r.get("max_score_diff", r.get("max_abs_error")) <= 1e-9 for r in checks
+        )
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Assertions must be enabled")
-    for check in (orderbook, cta, news, volatility):
+    for check in (orderbook, cta, news, volatility, applications):
         check()
         print("OK", check.__name__)

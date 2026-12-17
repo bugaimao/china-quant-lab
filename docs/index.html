@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>China Quant Lab · 交易研究</title>
+    <meta
+      name="description"
+      content="交互复核深市盘口、执行成本、上期所 CTA、中文金融新闻与午后波动率预测。"
+    />
+    <link rel="stylesheet" href="lab.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <aside id="rail">
+        <a class="brand" href="#execution"
+          ><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true">
+            <g fill="none" stroke="currentColor" stroke-width="3.5">
+              <path d="M2 9h15M2 17h9M2 25h5M20 25h14M25 17h9M29 9h5" />
+              <path d="M10 31 26 3" stroke-width="2" />
+            </g></svg
+          >China Quant Lab</a
+        >
+        <nav id="nav" aria-label="切换研究项目"></nav>
+        <div class="end">
+          <a
+            target="_blank"
+            rel="noopener"
+            href="https://github.com/bugaimao/china-quant-lab/blob/main/portfolio.pdf"
+            >项目作品集 ↗</a
+          ><a
+            href="https://github.com/bugaimao/china-quant-lab"
+            target="_blank"
+            rel="noopener"
+            >GitHub 仓库 ↗</a
+          ><span>公开数据 · 历史模拟</span>
+        </div>
+      </aside>
+      <div id="page">
+        <header>
+          <button id="menu" aria-label="研究目录" aria-expanded="false">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                stroke="currentColor"
+                stroke-width="1.5"
+                d="M1 3h14M1 8h14M1 13h14"
+              />
+            </svg>
+          </button>
+          <div class="crumb">
+            <span>China Quant Lab</span><i>/</i><b id="trail"></b>
+          </div>
+          <div class="actions">
+            <a id="paper" target="_blank" rel="noopener">研究报告 ↗</a
+            ><button id="csv">导出 CSV</button>
+          </div>
+        </header>
+        <main id="main" aria-live="polite"></main>
+        <footer>
+          本页从仓库汇总表生成。1 bp 为万分之一，区间与胜率均为历史估计。<a
+            href="https://github.com/bugaimao/china-quant-lab/blob/main/audit.py"
+            >核对方法 ↗</a
+          >
+        </footer>
+      </div>
+    </div>
+    <script src="data.js"></script>
+    <script src="lab.js"></script>
+  </body>
+</html>

@@ -1,0 +1,208 @@
+"""Independent opening-order replay. Publish counts and aggregate returns only."""
+
+import argparse
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from data_v2 import ALL
+from engine import CAPITAL, prepare, simulate
+from learn import screened_target
+from run_v2 import signal
+from screen_orders import ANCHOR, make_plan, plan_day, preview_open
+from shfe_data import check
+
+
+def check_snapshot(panel, m, t, book, calendar, expected):
+    d, execution = calendar[t], calendar[t + 1]
+    master = pd.DataFrame(
+        [
+            {
+                "code": c,
+                "as_of": d,
+                "execution": execution,
+                "multiplier": ALL[c[:2]],
+                "open_allowed": 1,
+                "max_lots": 10000,
+                "margin_rate": 0.20,
+            }
+            for c in m.quotes[t]
+        ]
+    )
+    raw = panel.loc[m.days[t - 120] : m.days[t]].reset_index()
+    plan = make_plan(raw, calendar, book, master, d, execution)
+    for key in ("orders", "target", "raw_target", "status", "screened_out"):
+        if plan.get(key) != expected.get(key):
+            raise ValueError(f"Point-in-time snapshot differs at {d}: {key}")
+
+
+def replay(m, scores, lag, guarded, snapshot_data=None, *, filter_low=True):
+    calendar = m.days.strftime("%Y-%m-%d").tolist()
+    first = m.days.get_loc(pd.Timestamp(ANCHOR))
+    reference_positions = {}
+
+    def weights(t, history):
+        return screened_target(
+            scores[t], history, np.ones(len(ALL), dtype=bool), filter_low=filter_low
+        )
+
+    benchmark = simulate(
+        m,
+        lag=lag,
+        weights_at=weights,
+        finish="2026-11-30",
+        position_log=reference_positions,
+    )
+    benchmark_equity = CAPITAL * (1 + benchmark.net).cumprod()
+    positions, pending = {}, {}
+    equity, prior_mark = CAPITAL, 0.0
+    rows = []
+    for t in range(first, len(m.days)):
+        date, today = m.days[t], m.quotes[t]
+        rejected = blocked = rolls = filled = planned = 0
+        after = positions
+        if t in pending:
+            plan = pending[t]
+            codes = [o["code"] for o in plan["orders"]]
+            previous = {c: float(m.quotes[t - 1][c].settle) for c in codes}
+            opens = {c: float(today[c].open) for c in codes}
+            _, review = preview_open(plan, date.date().isoformat(), previous, opens)
+            after = review["actual_from_reports"]
+            for state in review["states"].values():
+                rejected += int(state == "REJECTED")
+                blocked += int(state == "BLOCKED")
+                filled += int(state == "FILLED")
+            original = {c[:2]: c for c in positions}
+            rolls = sum(c[:2] in original and c != original[c[:2]] for c in after)
+        paid = turnover = mark = 0.0
+        for c in sorted(set(positions) | set(after)):
+            q, mult = today[c], ALL[c[:2]]
+            change = after.get(c, 0) - positions.get(c, 0)
+            if q.left < 1:
+                raise ValueError(
+                    f"Delivery month entered {c} {date} {q.left} {guarded} {lag}"
+                )
+            if change:
+                trade = change * mult * q.open
+                paid += trade
+                turnover += abs(trade)
+            mark += after.get(c, 0) * mult * q.settle
+        previous_equity = equity
+        equity += mark - prior_mark - paid - turnover * 0.0002
+        prior_mark, positions = mark, after
+        delta = abs(equity - benchmark_equity.at[date])
+        mismatch = int(positions != reference_positions[date])
+        if not guarded and (
+            mismatch
+            or delta > 0.0001
+            or rejected != benchmark.at[date, "rejected"]
+            or rolls != benchmark.at[date, "rolls"]
+        ):
+            raise ArithmeticError(f"Screen position, execution or NAV mismatch {date}")
+        decision = (t - first) % 5 == 0 and t + lag < len(m.days)
+        if (decision or guarded) and t + lag < len(m.days):
+            book = {
+                "book": "paper" if filter_low else "control",
+                "as_of": date.date().isoformat(),
+                "equity_cny": float(equity),
+                "available_cny": float(max(0.0, equity - 0.20 * mark)),
+                "positions": positions,
+                "pending_orders": 0,
+                "mode": "run",
+                "settlement_confirmed": True,
+            }
+            rules = {c: (0.20, 10000, True) for c in today} if guarded else None
+            plan = plan_day(
+                m,
+                t,
+                scores,
+                book,
+                m.days[t + lag].date().isoformat(),
+                (t - first) % 5,
+                rules,
+                research=not guarded,
+                filter_low=filter_low,
+            )
+            if decision and guarded and snapshot_data is not None:
+                check_snapshot(snapshot_data, m, t, book, calendar, plan)
+            if plan["orders"]:
+                pending[t + lag] = plan
+            planned = len(plan["orders"])
+        rows.append(
+            {
+                "date": date,
+                "decision": int(decision),
+                "planned": planned,
+                "filled": filled,
+                "rolls": rolls,
+                "rejected": rejected,
+                "blocked": blocked,
+                "mismatch": mismatch,
+                "difference": delta,
+                "ret": equity / previous_equity - 1,
+            }
+        )
+    return pd.DataFrame(rows).set_index("date")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--cache", type=Path, default=Path(".cache"))
+    p.add_argument("--results", type=Path, default=Path("results_v2"))
+    p.add_argument(
+        "--snapshots",
+        action="store_true",
+        help="Recompute each decision from its own 121 daily bars",
+    )
+    args = p.parse_args()
+    panel = pd.read_csv(args.cache / "expanded.csv.gz", parse_dates=["date"])
+    check(panel, ALL)
+    m = prepare(panel, ALL)
+    scores = signal(m.slope)
+    rows = []
+    for tag, lag, guard in [
+        ("parity", 1, False),
+        ("delayed", 2, False),
+        ("guarded", 1, True),
+    ]:
+        snapshot_data = panel.set_index("date") if args.snapshots and guard else None
+        x = replay(m, scores, lag, guard, snapshot_data)
+        for period, a, b in [
+            ("all", "2016", "2026"),
+            ("forward", "2019", "2025"),
+            ("extension", "2026", "2026"),
+        ]:
+            y = x.loc[a:b]
+            nav = (1 + y.ret).cumprod()
+            row = {
+                "profile": tag,
+                "period": period,
+                "days": len(y),
+                "decisions": y.decision.sum(),
+                "intents": y.planned.sum(),
+                "filled": y.filled.sum(),
+                "rolls": y.rolls.sum(),
+                "rejected": y.rejected.sum(),
+                "blocked": y.blocked.sum(),
+                "days_different": y.mismatch.sum(),
+                "peak_equity_diff": y.difference.max(),
+                "cumulative": nav.iloc[-1] - 1,
+                "cagr": nav.iloc[-1] ** (12 / len(y.resample("ME"))) - 1,
+                "max_dd": (nav / nav.cummax().clip(lower=1.0) - 1).min(),
+            }
+            if period == "all" and row["intents"] != sum(
+                row[k] for k in ["filled", "rejected", "blocked"]
+            ):
+                raise ArithmeticError("Unreconciled intents")
+            rows.append(row)
+    if args.snapshots:
+        print("All scheduled snapshots match the full-history replay")
+    result = pd.DataFrame(rows)
+    args.results.mkdir(exist_ok=True, parents=True)
+    result.to_csv(args.results / "intent_replay.csv", index=False, float_format="%.10g")
+    print(result.to_string(index=False))
+
+
+if __name__ == "__main__":
+    main()

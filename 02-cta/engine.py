@@ -8,7 +8,6 @@ import pandas as pd
 from shfe_data import MULT
 
 ROOTS = list(MULT)
-LOT = np.array(list(MULT.values()))
 CAPITAL = 20_000_000
 ANN = 242
 
@@ -26,10 +25,13 @@ class Market:
     trend: np.ndarray
     carry: np.ndarray
     coverage: pd.DataFrame
+    slope: pd.DataFrame
+    multipliers: dict
 
 
-def prepare(panel):
+def prepare(panel, multipliers=MULT):
     """Compute only trailing features. All arrays share the same date and root order."""
+    roots = list(multipliers)
     panel = panel.sort_values(["date", "code"]).reset_index(drop=True)
     dates = pd.DatetimeIndex(panel.date.unique())
     panel["month"] = panel.code.map({c: contract_month(c) for c in panel.code.unique()})
@@ -47,7 +49,7 @@ def prepare(panel):
 
     def wide(x, col):
         return x.pivot(index="date", columns="root", values=col).reindex(
-            index=dates, columns=ROOTS)
+            index=dates, columns=roots)
 
     leaders = wide(front, "code")
     if leaders.isna().any().any():
@@ -62,7 +64,7 @@ def prepare(panel):
             current = quotes[t][code]
             previous = quotes[t-1][code]
             r[t, j] = math.log(current.settle / previous.settle)
-    returns = pd.DataFrame(r, index=dates, columns=ROOTS)
+    returns = pd.DataFrame(r, index=dates, columns=roots)
     vol = returns.rolling(60).std().clip(lower=.005)
     trend = sum(np.tanh(returns.rolling(h).sum() / (vol * np.sqrt(h))) for h in (60, 120)) / 2
     slope = wide(farther, "slope")
@@ -70,7 +72,8 @@ def prepare(panel):
     coverage = pd.DataFrame({"curve_available": slope.notna().mean(),
                              "front_changes": leaders.ne(leaders.shift()).sum() - 1,
                              "max_abs_log_return": returns.abs().max()})
-    return Market(dates, quotes, leaders.to_numpy(), r, trend.to_numpy(), carry.to_numpy(), coverage)
+    return Market(dates, quotes, leaders.to_numpy(), r, trend.to_numpy(), carry.to_numpy(), coverage,
+                  slope, multipliers)
 
 
 def allocate(scores, history):
@@ -103,7 +106,10 @@ def book_leg(q, previous_settle, old, target, multiplier, limit):
 
 
 def simulate(m, kind="blend", fee_bp=2., lag=1, cadence=5, limit=.035, band=.02,
-             start="2016-01-01", finish="2025-12-31", liquidate=False):
+             start="2016-01-01", finish="2025-12-31", liquidate=False,
+             weights_at=None, audit=False, position_log=None,
+             volume_fraction=None):
+    roots = list(m.multipliers)
     if lag < 1 or cadence < 1:
         raise ValueError("Invalid order schedule")
     scores = {"blend": .5 * (m.trend + m.carry), "trend": m.trend, "carry": m.carry,
@@ -119,15 +125,17 @@ def simulate(m, kind="blend", fee_bp=2., lag=1, cadence=5, limit=.035, band=.02,
     for t in range(first, last + 1):
         date, quotes, previous = m.days[t], m.quotes[t], m.quotes[t-1]
         gross = turnover = exposure = rejected = rolls = 0
-        contrib = np.zeros(len(ROOTS))
+        contrib = np.zeros(len(roots))
+        signed = np.zeros(len(roots))
+        max_participation = 0.
         cost = fee_bp / 10_000
         if liquidate and t == last:
             orders[t] = {}
         rebalance = t in orders
-        for j, root in enumerate(ROOTS):
+        for j, root in enumerate(roots):
             old_code, old = holdings.get(root, (None, 0))
             code, target = orders[t].get(root, (None, 0)) if rebalance else (old_code, old)
-            mult = MULT[root]
+            mult = m.multipliers[root]
             if old and quotes[old_code].left < 1:
                 raise ValueError(f"Delivery exposure: {date} {old_code}")
 
@@ -144,9 +152,16 @@ def simulate(m, kind="blend", fee_bp=2., lag=1, cadence=5, limit=.035, band=.02,
                 turnover += amount
                 rejected += int(failed)
                 contrib[j] += pnl - cost * amount
+                if audit and amount > 0:
+                    # Ex-post diagnostic only. Never feed full-day volume into execution.
+                    volume = quotes[leg].volume / (2 if date.year < 2020 else 1)
+                    if not volume > 0:
+                        raise ValueError("Filled without reported volume")
+                    max_participation = max(max_participation, abs(n - before) / volume)
                 if n:
                     final_code, final_lots = leg, n
-                    exposure += abs(n) * mult * quotes[leg].settle
+                    signed[j] = n * mult * quotes[leg].settle
+                    exposure += abs(signed[j])
                 if failed:
                     # Never open the replacement if closing the old leg failed.
                     break
@@ -154,29 +169,43 @@ def simulate(m, kind="blend", fee_bp=2., lag=1, cadence=5, limit=.035, band=.02,
                 rolls += 1
             holdings[root] = (final_code, final_lots)
 
+        if position_log is not None:
+            position_log[date] = {code: n for code, n in holdings.values() if n}
         net = gross - turnover * cost
         if not np.isclose(net, contrib.sum(), atol=1e-6) or equity + net <= 0:
             raise ArithmeticError("Ledger reconciliation failed")
         records.append([date, net / equity, gross / equity, turnover / equity,
                         exposure / (equity + net), rejected, rolls, *(contrib / equity)])
         equity += net
+        if audit:
+            records[-1].extend([max_participation, *(signed / equity)])
 
         if (t - first) % cadence == 0 and t + lag <= last:
-            weights = allocate(scores[t], m.returns[t-59:t+1])
+            weights = (allocate(scores[t], m.returns[t-59:t+1]) if weights_at is None
+                       else weights_at(t, m.returns[t-59:t+1]))
             if not np.isfinite(weights).all():
                 raise ValueError("Non-finite target weights")
             planned = {}
-            for j, root in enumerate(ROOTS):
+            for j, root in enumerate(roots):
                 code = m.leaders[t, j]
-                unit = LOT[j] * quotes[code].settle
+                unit = m.multipliers[root] * quotes[code].settle
                 target = int(weights[j] * equity / unit)
                 current, lots = holdings[root]
                 if current == code and lots * target > 0 and abs(lots - target) * unit < band * equity:
                     target = lots
+                # Stress scenario. Clip target inventory to a fraction of trailing
+                # one-sided volume; exits are not restricted by this inventory cap.
+                if volume_fraction is not None and target:
+                    volume = [m.quotes[d][code].volume / (2 if m.days[d].year < 2020 else 1)
+                              if code in m.quotes[d] else 0. for d in range(t-4, t+1)]
+                    cap = int(np.median(volume) * volume_fraction)
+                    target = min(cap, max(-cap, target))
                 if target:
                     planned[root] = (code, target)
             orders[t + lag] = planned
     if liquidate and any(lots for _, lots in holdings.values()):
         raise ValueError("Final liquidation rejected")
-    return pd.DataFrame(records, columns=["date", "net", "gross", "turnover", "exposure",
-                                          "rejected", "rolls", *ROOTS]).set_index("date")
+    columns = ["date", "net", "gross", "turnover", "exposure", "rejected", "rolls", *roots]
+    if audit:
+        columns.extend(["participation", *(f"w_{root}" for root in roots)])
+    return pd.DataFrame(records, columns=columns).set_index("date")

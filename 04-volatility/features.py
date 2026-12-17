@@ -27,8 +27,8 @@ EXTRA = [
 FULL = NOW + EXTRA
 
 
-def make_daily(raw, active_only=True):
-    x = raw.loc[(raw.timestamp >= "2015-01-01") & (raw.timestamp < "2026-01-01")].copy()
+def make_daily(raw, active_only=True, end="2026-01-01"):
+    x = raw.loc[(raw.timestamp >= "2015-01-01") & (raw.timestamp < end)].copy()
     if x.timestamp.duplicated().any() or x.timestamp.dt.second.ne(0).any():
         raise ValueError("Timestamp alignment")
     x["date"] = x.timestamp.dt.normalize()
@@ -72,7 +72,7 @@ def panel(daily):
     return z.sort_values(["date", "code"]).reset_index(drop=True)
 
 
-def load(folder, cutoff=None, active_only=True):
+def load(folder, cutoff=None, active_only=True, end="2026-01-01"):
     verify(folder)
     daily = {}
     for s in CODES:
@@ -84,5 +84,5 @@ def load(folder, cutoff=None, active_only=True):
             raise ValueError(s)
         if cutoff is not None:
             x = x.loc[x.timestamp <= cutoff]
-        daily[s] = make_daily(x, active_only)
+        daily[s] = make_daily(x, active_only, end=end)
     return panel(daily)

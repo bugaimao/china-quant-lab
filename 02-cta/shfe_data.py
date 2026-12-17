@@ -19,15 +19,15 @@ MULT = dict(ag=15, au=1000, cu=5, al=5, zn=5, pb=5, rb=10, hc=10, ru=10, bu=10)
 FIELDS = ["code", "date", "prev", "open", "close", "settle", "volume", "amount", "oi"]
 
 
-def download(folder):
+def download(folder, years=YEARS):
     session = requests.Session()
     session.mount("https://", HTTPAdapter(max_retries=Retry(
         total=3, backoff_factor=1, status_forcelist=[429, 500, 502, 503, 504])))
     response = session.get(INDEX, timeout=30)
     response.raise_for_status()
     rows = json.loads(response.content.decode("gb18030", errors="replace"))["data"]
-    links = {int(r["year"]): r["url"] for r in rows["historicalData"] if r["type"] == "1"}
-    for year in YEARS:
+    links = {int(r["year"]): r["url"] for r in rows["historicalData"] + rows.get("latestData", []) if r["type"] == "1"}
+    for year in years:
         dest = folder / f"{year}.zip"
         if dest.exists():
             continue
@@ -40,7 +40,7 @@ def download(folder):
         dest.write_bytes(response.content)
 
 
-def read_year(path):
+def read_year(path, multipliers=MULT, last_month=12):
     parts = []
     with zipfile.ZipFile(path) as archive:
         for name in archive.namelist():
@@ -53,19 +53,20 @@ def read_year(path):
             x["code"] = x.code.ffill().astype(str).str.strip().str.lower()
             x = x.loc[x.code.str.fullmatch(r"[a-z]{2}\d{4}")].copy()
             x["root"] = x.code.str[:2]
-            x = x.loc[x.root.isin(MULT)].copy()
+            x = x.loc[x.root.isin(multipliers)].copy()
             for c in FIELDS[1:]:
                 x[c] = pd.to_numeric(x[c], errors="coerce")
             x = x.dropna(subset=["date"])
             x["date"] = pd.to_datetime(x.date.astype(int).astype(str), format="%Y%m%d")
             parts.append(x)
     panel = pd.concat(parts, ignore_index=True).sort_values(["date", "code"])
-    if not panel.date.dt.year.eq(int(path.stem)).all() or panel.date.dt.month.nunique() != 12:
+    panel = panel.loc[panel.date.dt.month <= last_month]
+    if not panel.date.dt.year.eq(int(path.stem)).all() or panel.date.dt.month.nunique() != last_month:
         raise ValueError(f"Calendar mismatch in {path}")
     return panel
 
 
-def check(panel):
+def check(panel, multipliers=MULT):
     ordered = panel.sort_values(["date", "code"])
     daily = ordered.groupby("code")
     prior = daily.settle.shift()
@@ -89,10 +90,10 @@ def check(panel):
         raise ValueError("Invalid active quotes")
     # Inferred trading unit from turnover in 10,000 yuan, rounded settlement and volume.
     observed = 10000 * active.amount / (active.settle * active.volume)
-    ratio = observed / active.root.map(MULT)
+    ratio = observed / active.root.map(multipliers)
     if not np.allclose(ratio.groupby([active.date.dt.year, active.root]).median(), 1, atol=.002):
         raise ValueError("Contract multiplier or turnover unit changed")
-    if panel.groupby("date").root.nunique().min() != len(MULT):
+    if panel.groupby("date").root.nunique().min() != len(multipliers):
         raise ValueError("Incomplete universe")
 
 
