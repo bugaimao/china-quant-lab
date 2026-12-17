@@ -1,5 +1,7 @@
 # China Quant Lab · 中国市场量化研究
 
+[**四页作品集 PDF**](portfolio.pdf)　·　[汇总结果核对脚本](audit.py)
+
 [![Research checks](https://github.com/bugaimao/china-quant-lab/actions/workflows/tests.yml/badge.svg)](https://github.com/bugaimao/china-quant-lab/actions/workflows/tests.yml)
 
 **盘口预测能提前多久？午后波动率该优化哪种误差？换月如何影响期货组合？哪些金融新闻值得复核？** 四个独立的 Python 项目从时间可用性出发，依次检验信号、风险、执行与文本判断。每个目录包含数据获取、模型、离线测试、汇总表和中文报告。
